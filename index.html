@@ -3682,6 +3682,7 @@ function renderPlano(){
   <div id="plano-instruc" style="display:none;background:#FEF9E7;border:1px solid var(--gold);border-radius:8px;padding:10px 14px;font-size:12px;margin-bottom:10px;color:#7D6608">
     ✏️ <b>Modo mapeo:</b> Hacé click sobre el plano para marcar los vértices del lote. Doble click o botón "Cerrar polígono" para terminar. Necesitás al menos 3 puntos.
   </div>
+  <div style="display:flex;flex-wrap:wrap;gap:14px;font-size:12px;margin-bottom:10px">${planoLeyenda('ley')}</div>
   <div id="plano-wrapper">
     <div id="plano-container">
       <img id="plano-img" src="${getPlanoImg()}" draggable="false" />
@@ -3715,16 +3716,7 @@ function planoPrint(){
   // imagen saltaba de hoja y los lotes no, y salían desfasados.
   const W=img.naturalWidth,H=img.naturalHeight,vertical=H>W;
   const k=Math.max(W,H)/1434; // escala de trazos y textos según el tamaño del plano
-  let lotesSvg='';
-  for(const [lote,pts] of Object.entries(getPlanoZonas())){
-    if(!pts||!pts.length)continue;
-    const t=db.terrenos.find(x=>x.Lote===lote);
-    const estado=t?t.Estado:'Disponible';
-    const cx=pts.reduce((a,p)=>a+p[0],0)/pts.length*W;
-    const cy=pts.reduce((a,p)=>a+p[1],0)/pts.length*H;
-    lotesSvg+='<polygon points="'+pts.map(p=>(p[0]*W).toFixed(2)+','+(p[1]*H).toFixed(2)).join(' ')+'" fill="'+planoEstadoColor(estado)+'" stroke="'+planoEstadoStroke(estado)+'" stroke-width="'+(1.3*k).toFixed(2)+'"/>'+
-      '<text x="'+cx.toFixed(2)+'" y="'+cy.toFixed(2)+'" dy=".35em" text-anchor="middle" font-size="'+(11*k).toFixed(2)+'" font-weight="700" fill="#1A3A5C">'+esc(lote)+'</text>';
-  }
+  const lotesSvg=planoTramas('pl',k)+Object.entries(getPlanoZonas()).map(([lote,pts])=>planoLoteSvg(lote,pts,W,H,k,'pl')).join('');
   const planoSvg='<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 '+W+' '+H+'" preserveAspectRatio="xMidYMid meet">'+
     '<image href="'+img.src+'" x="0" y="0" width="'+W+'" height="'+H+'" preserveAspectRatio="none"/>'+lotesSvg+'</svg>';
   const fecha=new Date().toLocaleDateString('es-AR',{day:'2-digit',month:'2-digit',year:'numeric'});
@@ -3747,8 +3739,6 @@ function planoPrint(){
     '.wrap{border-top:1px solid #eee;break-inside:avoid;page-break-inside:avoid}'+
     '.wrap svg{display:block;width:100%;height:auto;margin:0 auto}'+
     '.legend{display:flex;flex-wrap:wrap;gap:12px;padding:10px 16px;font-size:11px;border-top:1px solid #eee}'+
-    '.leg{display:flex;align-items:center;gap:5px}'+
-    '.dot{width:14px;height:14px;border-radius:3px;flex-shrink:0}'+
     '.stats{display:flex;gap:20px;padding:6px 16px 10px;font-size:12px;border-bottom:1px solid #eee}'+
     '.stat b{font-size:16px;display:block;color:#1A3A5C}'+
     '.footer{padding:8px 16px;font-size:10px;color:#999;text-align:right}'+
@@ -3766,10 +3756,7 @@ function planoPrint(){
     '</div>'+
     '<div class="wrap">'+planoSvg+'</div>'+
     '<div class="legend">'+
-    '<div class="leg"><div class="dot" style="background:rgba(39,174,96,.45);border:1.5px solid #1E8449"></div>Disponible</div>'+
-    '<div class="leg"><div class="dot" style="background:rgba(230,126,34,.45);border:1.5px solid #D35400"></div>Reservado</div>'+
-    '<div class="leg"><div class="dot" style="background:rgba(231,76,60,.4);border:1.5px solid #C0392B"></div>Vendido</div>'+
-    '<div class="leg"><div class="dot" style="background:rgba(34,153,84,.25);border:1.5px solid #A9DFBF"></div>Área Verde</div>'+
+    planoLeyenda('ley')+
     '</div>'+
     '<div class="footer">Gestión de Loteos — Generado '+fecha+' '+hora+'</div>'+
     '<script>window.onload=function(){window.print()}<\/script>'+
@@ -3826,7 +3813,7 @@ function planoPointInPoly(pt,poly){
 }
 
 function planoEstadoColor(estado){
-  const map={'Disponible':'rgba(39,174,96,.45)','Reservado':'rgba(230,126,34,.45)','Vendido':'rgba(231,76,60,.4)','Área Verde':'rgba(34,153,84,.25)'};
+  const map={'Disponible':'rgba(39,174,96,.28)','Reservado':'rgba(230,126,34,.25)','Vendido':'rgba(231,76,60,.4)','Área Verde':'rgba(34,153,84,.25)'};
   return map[estado]||'rgba(100,100,100,.3)';
 }
 function planoEstadoStroke(estado){
@@ -3834,58 +3821,70 @@ function planoEstadoStroke(estado){
   return map[estado]||'#555';
 }
 
-function planoPtsToPoly(pts,w,h){
-  return pts.map(p=>(p[0]*100).toFixed(3)+' '+(p[1]*100).toFixed(3)).join(',');
+// Cada estado se distingue por su trama además del color (sirve en blanco y negro).
+// Las rayas van gruesas y en "\\" porque el plano ya trae un rayado fino en "/".
+const PLANO_ESTADOS=['Disponible','Reservado','Vendido','Área Verde'];
+function planoTramas(pref,k){
+  const pat=(n,lado,estado,dibujo)=>'<pattern id="'+pref+n+'" width="'+lado+'" height="'+lado+'" patternUnits="userSpaceOnUse" patternTransform="scale('+k.toFixed(4)+') rotate(-45)">'+
+    '<rect width="'+lado+'" height="'+lado+'" fill="'+planoEstadoColor(estado)+'"/>'+dibujo+'</pattern>';
+  const linea=(d,estado,g)=>'<path d="'+d+'" stroke="'+planoEstadoStroke(estado)+'" stroke-width="'+g+'" stroke-opacity=".8" fill="none"/>';
+  return '<defs>'+
+    pat(1,15,'Reservado',linea('M7.5 0V15','Reservado',4.5))+
+    pat(2,8,'Vendido',linea('M4 0V8M0 4H8','Vendido',2))+
+    pat(3,12,'Área Verde','<circle cx="6" cy="6" r="1.8" fill="'+planoEstadoStroke('Área Verde')+'" fill-opacity=".7"/>')+
+    '</defs>';
+}
+function planoRelleno(estado,pref){
+  const n={'Reservado':1,'Vendido':2,'Área Verde':3}[estado];
+  return n?'url(#'+pref+n+')':planoEstadoColor(estado);
+}
+function planoLoteSvg(lote,pts,W,H,k,pref){
+  if(!pts||!pts.length)return '';
+  const t=db.terrenos.find(x=>x.Lote===lote);
+  const estado=t?t.Estado:'Disponible';
+  const cx=pts.reduce((a,p)=>a+p[0],0)/pts.length*W;
+  const cy=pts.reduce((a,p)=>a+p[1],0)/pts.length*H;
+  const puntos=pts.map(p=>(p[0]*W).toFixed(2)+','+(p[1]*H).toFixed(2)).join(' ');
+  // Base blanca: atenúa el rayado propio del plano para que no se cruce con la trama
+  return '<polygon points="'+puntos+'" fill="#fff" fill-opacity=".6" style="pointer-events:none"/>'+
+    '<polygon class="plano-poly" data-lote="'+esc(lote)+'" points="'+puntos+'" fill="'+planoRelleno(estado,pref)+'" stroke="'+planoEstadoStroke(estado)+'" stroke-width="'+(1.6*k).toFixed(2)+'"/>'+
+    '<text x="'+cx.toFixed(2)+'" y="'+cy.toFixed(2)+'" dy=".35em" text-anchor="middle" font-size="'+(12*k).toFixed(2)+'" font-weight="700" fill="#1A3A5C" stroke="#fff" stroke-width="'+(3*k).toFixed(2)+'" stroke-linejoin="round" paint-order="stroke" style="pointer-events:none">'+esc(lote)+'</text>';
+}
+function planoLeyenda(pref){
+  return PLANO_ESTADOS.map((e,i)=>'<span style="display:inline-flex;align-items:center;gap:6px"><svg width="30" height="20" viewBox="0 0 30 20" style="flex-shrink:0">'+planoTramas(pref+i+'_',1)+
+    '<rect x="1" y="1" width="28" height="18" rx="2" fill="'+planoRelleno(e,pref+i+'_')+'" stroke="'+planoEstadoStroke(e)+'" stroke-width="1.5"/></svg>'+e+'</span>').join('');
 }
 
 function planoRenderPolygons(){
   const svg=id('plano-svg');
   if(!svg)return;
-  svg.innerHTML='';
+  // Se dibuja en píxeles del plano para que tramas y textos no se deformen
+  const img=id('plano-img');
+  const W=img?.naturalWidth,H=img?.naturalHeight;
+  if(!W||!H)return;
+  const k=Math.max(W,H)/1434;
+  svg.setAttribute('viewBox','0 0 '+W+' '+H);
   const zonas=getPlanoZonas();
   
   // Dibujar zonas guardadas
-  for(const [lote,pts] of Object.entries(zonas)){
-    const t=db.terrenos.find(x=>x.Lote===lote);
-    const estado=t?t.Estado:'Disponible';
-    const fill=planoEstadoColor(estado);
-    const stroke=planoEstadoStroke(estado);
-    const points=pts.map(p=>(p[0]*100).toFixed(3)+' '+(p[1]*100).toFixed(3)).join(',');
-    const poly=document.createElementNS('http://www.w3.org/2000/svg','polygon');
-    poly.setAttribute('points',points);
-    poly.setAttribute('fill',fill);
-    poly.setAttribute('stroke',stroke);
-    poly.setAttribute('stroke-width','0.12');
-    poly.setAttribute('class','plano-poly');
-    poly.setAttribute('data-lote',lote);
-    poly.addEventListener('click',()=>{if(!planoDrawMode)planoLoteClick(lote);});
-    svg.appendChild(poly);
+  svg.innerHTML=planoTramas('pl',k)+Object.entries(zonas).map(([lote,pts])=>planoLoteSvg(lote,pts,W,H,k,'pl')).join('');
+  svg.querySelectorAll('.plano-poly').forEach(p=>p.addEventListener('click',()=>{if(!planoDrawMode)planoLoteClick(p.dataset.lote);}));
 
-    // Label en el centroide
-    const cx=pts.reduce((s,p)=>s+p[0],0)/pts.length;
-    const cy=pts.reduce((s,p)=>s+p[1],0)/pts.length;
-    const txt=document.createElementNS('http://www.w3.org/2000/svg','text');
-    txt.setAttribute('x',(cx*100).toFixed(3));txt.setAttribute('y',(cy*100).toFixed(3));
-    txt.setAttribute('font-size','0.9');
-    txt.setAttribute('class','plano-lbl');txt.textContent=lote;
-    svg.appendChild(txt);
-  }
-  
   // Dibujar polígono en construcción
   if(planoDrawMode&&planoCurrentPts.length>0){
     const allPts=[...planoCurrentPts,[planoMousePos.x,planoMousePos.y]];
-    const points=allPts.map(p=>(p[0]*100).toFixed(3)+' '+(p[1]*100).toFixed(3)).join(',');
+    const points=allPts.map(p=>(p[0]*W).toFixed(2)+' '+(p[1]*H).toFixed(2)).join(',');
     const poly=document.createElementNS('http://www.w3.org/2000/svg','polygon');
     poly.setAttribute('points',points);
     poly.setAttribute('fill','rgba(231,76,60,.15)');
     poly.setAttribute('stroke','#E74C3C');
-    poly.setAttribute('stroke-width','0.12');
-    poly.setAttribute('stroke-dasharray','1,0.5');
+    poly.setAttribute('stroke-width',(1.6*k).toFixed(2));
+    poly.setAttribute('stroke-dasharray',(9*k)+','+(5*k));
     svg.appendChild(poly);
     planoCurrentPts.forEach(p=>{
       const c=document.createElementNS('http://www.w3.org/2000/svg','circle');
-      c.setAttribute('cx',(p[0]*100).toFixed(3));c.setAttribute('cy',(p[1]*100).toFixed(3));
-      c.setAttribute('r','0.5');c.setAttribute('class','draw-point');
+      c.setAttribute('cx',(p[0]*W).toFixed(2));c.setAttribute('cy',(p[1]*H).toFixed(2));
+      c.setAttribute('r',(4*k).toFixed(2));c.setAttribute('class','draw-point');
       svg.appendChild(c);
     });
   }
